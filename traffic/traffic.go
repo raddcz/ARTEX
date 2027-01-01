@@ -1085,10 +1085,24 @@ func (t *Traffic) reportFingerprintOriginFailure(f *mproxy.Flow, err error) bool
 	return true
 }
 
+// FingerprintInsecureTLS reports whether ARTEX_FINGERPRINT_INSECURE_TLS
+// explicitly opts fingerprint TLS checks out of strict certificate
+// verification. Unset, empty, 0, and false keep the default: expired, invalid,
+// and self-signed origin certificates still fail fingerprint.
+func FingerprintInsecureTLS() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("ARTEX_FINGERPRINT_INSECURE_TLS"))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
 // TlsEstablishedServer authenticates the origin for fingerprint pins after
 // go-mitmproxy's route-specific upstream handshake and before it sends the HTTP
 // request. go-mitmproxy exposes SslInsecure only proxy-wide, so ordinary
 // recorder traffic keeps that setting while this one route verifies explicitly.
+// ARTEX_FINGERPRINT_INSECURE_TLS skips that origin check for fingerprint only.
 func (s *sink) TlsEstablishedServer(c *mproxy.ConnContext) {
 	if s == nil || s.t == nil || c == nil || c.ClientConn == nil || c.ServerConn == nil {
 		return
@@ -1113,6 +1127,9 @@ func (s *sink) TlsEstablishedServer(c *mproxy.ConnContext) {
 	state := c.ServerConn.TlsState()
 	if state == nil || len(state.PeerCertificates) == 0 {
 		fail(errors.New("target fingerprint: origin TLS peer sent no certificate"))
+		return
+	}
+	if FingerprintInsecureTLS() {
 		return
 	}
 	intermediates := x509.NewCertPool()

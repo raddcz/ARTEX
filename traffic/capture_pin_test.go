@@ -201,6 +201,33 @@ func TestPinUpstreamReleaseCancelsPendingLegDial(t *testing.T) {
 	}
 }
 
+func TestFingerprintInsecureTLSEnv(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value string
+		want  bool
+	}{
+		{"unset", "", false},
+		{"zero", "0", false},
+		{"false", "false", false},
+		{"off", "off", false},
+		{"no", "no", false},
+		{"one", "1", true},
+		{"true", "true", true},
+		{"TRUE", "TRUE", true},
+		{"yes", "yes", true},
+		{"on", "on", true},
+		{"other", "maybe", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("ARTEX_FINGERPRINT_INSECURE_TLS", tc.value)
+			if got := FingerprintInsecureTLS(); got != tc.want {
+				t.Fatalf("FingerprintInsecureTLS(%q) = %v, want %v", tc.value, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestPinnedFingerprintAuthenticatesTargetCertificate(t *testing.T) {
 	t.Parallel()
 	var originHits atomic.Int32
@@ -238,6 +265,44 @@ func TestPinnedFingerprintAuthenticatesTargetCertificate(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("fingerprint route did not report its certificate verification failure")
+	}
+}
+
+func TestPinnedFingerprintAllowsInvalidTLSWhenOptedIn(t *testing.T) {
+	t.Setenv("ARTEX_FINGERPRINT_INSECURE_TLS", "1")
+	var originHits atomic.Int32
+	secure := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		originHits.Add(1)
+		_, _ = io.WriteString(w, "untrusted origin")
+	}))
+	defer secure.Close()
+
+	tr, _, proxyURL := startProxy(t)
+	pin := &pinRoutes{routes: map[string]string{
+		"example.com:443": strings.TrimPrefix(secure.URL, "https://"),
+	}}
+	tlsFailures := make(chan error, 1)
+	resp, err := pinnedFingerprintClientWithTLSFailure(t, tr, proxyURL, "42", pin, func(err error) {
+		select {
+		case tlsFailures <- err:
+		default:
+		}
+	}).Get("https://example.com/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || string(body) != "untrusted origin" {
+		t.Fatalf("opt-in fingerprint response = %d %q", resp.StatusCode, body)
+	}
+	if hits := originHits.Load(); hits != 1 {
+		t.Fatalf("untrusted origin handler was called %d times, want 1", hits)
+	}
+	select {
+	case verificationErr := <-tlsFailures:
+		t.Fatalf("opt-in fingerprint still reported TLS failure: %v", verificationErr)
+	default:
 	}
 }
 
