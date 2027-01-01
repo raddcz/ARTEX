@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -848,6 +849,9 @@ func fingerprintTransportVia(policy *sandbox.EgressPolicy, open func(context.Con
 		dial = agent.SandboxScopeDialContext("target_fingerprint", policy, dial)
 	}
 	tr.DialContext = dial
+	if traffic.FingerprintInsecureTLS() {
+		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // explicit operator opt-in for fingerprint only
+	}
 	return tr
 }
 

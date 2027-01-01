@@ -95,6 +95,23 @@ func TestFingerprintTransportReturnsPinnedUpstreamDialError(t *testing.T) {
 	}
 }
 
+func TestFingerprintTransportTLSVerificationFollowsEnv(t *testing.T) {
+	t.Run("default verifies", func(t *testing.T) {
+		t.Setenv("ARTEX_FINGERPRINT_INSECURE_TLS", "")
+		tr := fingerprintTransportVia(nil, nil)
+		if tr.TLSClientConfig != nil && tr.TLSClientConfig.InsecureSkipVerify {
+			t.Fatal("capture-off fingerprint transport skipped TLS verification by default")
+		}
+	})
+	t.Run("opt-in skips verification", func(t *testing.T) {
+		t.Setenv("ARTEX_FINGERPRINT_INSECURE_TLS", "true")
+		tr := fingerprintTransportVia(nil, nil)
+		if tr.TLSClientConfig == nil || !tr.TLSClientConfig.InsecureSkipVerify {
+			t.Fatal("capture-off fingerprint transport still verified TLS after opt-in")
+		}
+	})
+}
+
 func TestFingerprintTransportReturnsTLSVerificationErrorRegardlessOfStatus(t *testing.T) {
 	t.Parallel()
 	wantErr := errors.New("certificate verification failed")
